@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using osu.Framework.IO.Stores;
@@ -20,12 +21,17 @@ namespace osu.Framework.Graphics.Textures
     public class TextureLoaderStore : IResourceStore<TextureUpload>
     {
         private readonly ResourceStore<byte[]> store;
+        private readonly bool usesDefaultImageFromStream;
 
         public TextureLoaderStore(IResourceStore<byte[]> store)
         {
             this.store = new ResourceStore<byte[]>(store);
             this.store.AddExtension(@"png");
             this.store.AddExtension(@"jpg");
+
+            Type type = GetType();
+            usesDefaultImageFromStream = type == typeof(TextureLoaderStore)
+                                         || type.GetMethod(nameof(ImageFromStream), BindingFlags.Instance | BindingFlags.NonPublic)?.DeclaringType == typeof(TextureLoaderStore);
         }
 
         public Task<TextureUpload> GetAsync(string name, CancellationToken cancellationToken = default) =>
@@ -38,7 +44,7 @@ namespace osu.Framework.Graphics.Textures
                 using (var stream = store.GetStream(name))
                 {
                     if (stream != null)
-                        return new TextureUpload(ImageFromStream<Rgba32>(stream));
+                        return usesDefaultImageFromStream ? new TextureUpload(stream) : new TextureUpload(ImageFromStream<Rgba32>(stream));
                 }
             }
             catch

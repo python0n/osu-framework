@@ -14,6 +14,16 @@ namespace osu.Framework.Platform
     /// </remarks>
     public class FlushingStream : FileStream
     {
+        /// <summary>
+        /// When enabled, skips the synchronous OS disk flush barrier on disposal.
+        /// </summary>
+        public static volatile bool SkipDiskFlush;
+
+        /// <summary>
+        /// Forces an OS disk flush on disposal even when <see cref="SkipDiskFlush"/> is enabled.
+        /// </summary>
+        public bool ForceDiskFlush { get; set; }
+
         public FlushingStream(string path, FileMode mode, FileAccess access)
             : base(path, mode, access)
         {
@@ -30,7 +40,7 @@ namespace osu.Framework.Platform
 
                 try
                 {
-                    Flush(true);
+                    Flush(ForceDiskFlush || !SkipDiskFlush);
                 }
                 catch
                 {

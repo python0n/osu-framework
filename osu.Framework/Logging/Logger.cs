@@ -385,21 +385,26 @@ namespace osu.Framework.Logging
             try
             {
                 using (var stream = Storage.GetStream(Filename, FileAccess.Write, FileMode.Append))
-                using (var writer = new StreamWriter(stream))
                 {
-                    if (!headerAdded)
+                    if (stream is Platform.FlushingStream flushingStream)
+                        flushingStream.ForceDiskFlush = true;
+
+                    using (var writer = new StreamWriter(stream))
                     {
-                        writer.WriteLine("----------------------------------------------------------");
-                        writer.WriteLine($"{Name} Log (LogLevel: {Level})");
-                        writer.WriteLine($"Running {GameIdentifier} {VersionIdentifier} on .NET {Environment.Version}");
-                        writer.WriteLine($"Environment: {RuntimeInfo.OS} ({Environment.OSVersion}), {Environment.ProcessorCount} cores ");
-                        writer.WriteLine("----------------------------------------------------------");
+                        if (!headerAdded)
+                        {
+                            writer.WriteLine("----------------------------------------------------------");
+                            writer.WriteLine($"{Name} Log (LogLevel: {Level})");
+                            writer.WriteLine($"Running {GameIdentifier} {VersionIdentifier} on .NET {Environment.Version}");
+                            writer.WriteLine($"Environment: {RuntimeInfo.OS} ({Environment.OSVersion}), {Environment.ProcessorCount} cores ");
+                            writer.WriteLine("----------------------------------------------------------");
 
-                        headerAdded = true;
+                            headerAdded = true;
+                        }
+
+                        foreach (string line in lines)
+                            writer.WriteLine(line);
                     }
-
-                    foreach (string line in lines)
-                        writer.WriteLine(line);
                 }
             }
             catch

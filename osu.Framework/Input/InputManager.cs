@@ -14,6 +14,7 @@ using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Input.Events;
 using osu.Framework.Input.Handlers;
+using osu.Framework.Input.Handlers.Keyboard;
 using osu.Framework.Input.StateChanges;
 using osu.Framework.Input.StateChanges.Events;
 using osu.Framework.Input.States;
@@ -32,6 +33,12 @@ namespace osu.Framework.Input
 {
     public abstract partial class InputManager : Container, IInputStateChangeHandler, IFocusManager
     {
+        /// <summary>
+        /// When enabled, pointer and other non-keyboard handlers are drained before <see cref="KeyboardHandler"/>s
+        /// so cursor updates apply before keyboard presses within the same frame.
+        /// </summary>
+        public static volatile bool PrioritizePointerBeforeKeyboard;
+
         /// <summary>
         /// The initial delay before key repeat begins.
         /// </summary>
@@ -552,10 +559,33 @@ namespace osu.Framework.Input
 
             bool reachedPreviousMouseSource = false;
 
-            foreach (var h in InputHandlers)
+            if (PrioritizePointerBeforeKeyboard)
+            {
+                foreach (var h in InputHandlers)
+                {
+                    if (!(h is KeyboardHandler))
+                        collectFromHandler(h);
+                }
+
+                foreach (var h in InputHandlers)
+                {
+                    if (h is KeyboardHandler)
+                        collectFromHandler(h);
+                }
+            }
+            else
+            {
+                foreach (var h in InputHandlers)
+                    collectFromHandler(h);
+            }
+
+            mouseSourceDebounceTimeRemaining -= elapsed;
+            return inputs;
+
+            void collectFromHandler(InputHandler h)
             {
                 if (!h.IsActive)
-                    continue;
+                    return;
 
                 dequeuedInputs.Clear();
                 h.CollectPendingInputs(dequeuedInputs);
@@ -591,9 +621,6 @@ namespace osu.Framework.Input
                 if (mouseSource == h)
                     reachedPreviousMouseSource = true;
             }
-
-            mouseSourceDebounceTimeRemaining -= elapsed;
-            return inputs;
         }
 
         private readonly List<Drawable> inputQueue = new List<Drawable>();

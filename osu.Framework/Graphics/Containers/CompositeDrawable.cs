@@ -1054,25 +1054,42 @@ namespace osu.Framework.Graphics.Containers
             if (invalidation == Invalidation.None)
                 return anyInvalidated;
 
-            IReadOnlyList<Drawable> targetChildren = aliveInternalChildren;
+            SortedList<Drawable> targetChildren = aliveInternalChildren;
 
             // Non-layout flags must be propagated to all children. As such, it is simplest + quickest to propagate all other relevant flags along with them.
             if ((invalidation & ~Invalidation.Layout) > 0)
                 targetChildren = internalChildren;
 
-            for (int i = 0; i < targetChildren.Count; ++i)
+            int count = targetChildren.Count;
+            if (count == 0)
+                return anyInvalidated;
+
+            Invalidation baseChildInvalidation = invalidation;
+            if ((invalidation & Invalidation.RequiredParentSizeToFit) > 0)
+                baseChildInvalidation |= Invalidation.DrawInfo;
+
+            // Other geometry things like rotation, shearing, etc don't affect child properties.
+            baseChildInvalidation &= ~Invalidation.MiscGeometry;
+
+            if ((invalidation & Invalidation.DrawSize) == 0)
+            {
+                if (baseChildInvalidation == Invalidation.None)
+                    return anyInvalidated;
+
+                for (int i = 0; i < count; ++i)
+                    anyInvalidated |= targetChildren[i].Invalidate(baseChildInvalidation, InvalidationSource.Parent);
+
+                return anyInvalidated;
+            }
+
+            for (int i = 0; i < count; ++i)
             {
                 Drawable c = targetChildren[i];
 
-                Invalidation childInvalidation = invalidation;
-                if ((invalidation & Invalidation.RequiredParentSizeToFit) > 0)
-                    childInvalidation |= Invalidation.DrawInfo;
-
-                // Other geometry things like rotation, shearing, etc don't affect child properties.
-                childInvalidation &= ~Invalidation.MiscGeometry;
+                Invalidation childInvalidation = baseChildInvalidation;
 
                 // Relative positioning can however affect child geometry.
-                if (c.RelativePositionAxes != Axes.None && (invalidation & Invalidation.DrawSize) > 0)
+                if (c.RelativePositionAxes != Axes.None)
                     childInvalidation |= Invalidation.MiscGeometry;
 
                 // No draw size changes if relative size axes does not propagate it downward.

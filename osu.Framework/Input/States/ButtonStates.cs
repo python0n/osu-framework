@@ -9,6 +9,15 @@ using osu.Framework.Extensions.TypeExtensions;
 
 namespace osu.Framework.Input.States
 {
+    public static class ButtonStates
+    {
+        /// <summary>
+        /// When enabled, <see cref="ButtonStates{TButton}.EnumerateDifference"/> avoids allocating temporary lists and arrays
+        /// when button states are unchanged or only one side differs.
+        /// </summary>
+        public static volatile bool UseZeroAllocDifference;
+    }
+
     /// <summary>
     /// Denotes multiple button states.
     /// </summary>
@@ -66,6 +75,13 @@ namespace osu.Framework.Input.States
             if (!HasAnyButtonPressed)
                 return new ButtonStateDifference(lastButtons.pressedButtons.ToArray(), Array.Empty<TButton>());
 
+            if (ButtonStates.UseZeroAllocDifference)
+            {
+                return new ButtonStateDifference(
+                    collectDifference(lastButtons.pressedButtons, pressedButtons),
+                    collectDifference(pressedButtons, lastButtons.pressedButtons));
+            }
+
             List<TButton> released = new List<TButton>();
             List<TButton> pressed = new List<TButton>();
 
@@ -82,6 +98,35 @@ namespace osu.Framework.Input.States
             }
 
             return new ButtonStateDifference(released.ToArray(), pressed.ToArray());
+        }
+
+        private static TButton[] collectDifference(HashSet<TButton> source, HashSet<TButton> other)
+        {
+            TButton first = default;
+            int count = 0;
+            List<TButton>? list = null;
+
+            foreach (var b in source)
+            {
+                if (other.Contains(b))
+                    continue;
+
+                if (count == 0)
+                    first = b;
+                else
+                {
+                    list ??= new List<TButton>(4) { first };
+                    list.Add(b);
+                }
+
+                count++;
+            }
+
+            return count == 0
+                ? Array.Empty<TButton>()
+                : count == 1
+                    ? new[] { first }
+                    : list!.ToArray();
         }
 
         /// <summary>

@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using osuTK;
 
 namespace osu.Framework.Graphics.Containers
 {
@@ -16,7 +17,8 @@ namespace osu.Framework.Graphics.Containers
         {
             // this shouldn't have to be done here, but it's the only place it works correctly.
             // see https://github.com/ppy/osu-framework/pull/1666
-            CornerRadius = Math.Min(DrawSize.X, DrawSize.Y) / 2f;
+            Vector2 drawSize = DrawSize;
+            CornerRadius = Math.Min(drawSize.X, drawSize.Y) / 2f;
 
             return base.GenerateDrawNodeSubtree(frame, treeIndex, forceNewDrawNode);
         }

@@ -74,25 +74,29 @@ namespace osu.Framework.Graphics.Containers
             {
                 base.ApplyState();
 
-                if (!Source.Masking && (Source.BorderThickness != 0.0f || Source.EdgeEffect.Type != EdgeEffectType.None))
-                    throw new InvalidOperationException("Can not have border effects/edge effects if masking is disabled.");
+                if (!Source.Masking)
+                {
+                    if (Source.BorderThickness != 0.0f || Source.EdgeEffect.Type != EdgeEffectType.None)
+                        throw new InvalidOperationException("Can not have border effects/edge effects if masking is disabled.");
 
-                Vector3 scale = DrawInfo.MatrixInverse.ExtractScale();
-                float blendRange = Source.MaskingSmoothness * (scale.X + scale.Y) / 2;
+                    maskingInfo = null;
+                }
+                else
+                {
+                    Vector3 scale = DrawInfo.MatrixInverse.ExtractScale();
+                    float blendRange = Source.MaskingSmoothness * (scale.X + scale.Y) / 2;
 
-                // Calculate a shrunk rectangle which is free from corner radius/smoothing/border effects
-                float shrinkage = Source.CornerRadius - Source.CornerRadius * cos_45 + blendRange + Source.borderThickness;
+                    // Calculate a shrunk rectangle which is free from corner radius/smoothing/border effects
+                    float shrinkage = Source.CornerRadius - Source.CornerRadius * cos_45 + blendRange + Source.borderThickness;
 
-                // Normalise to handle negative sizes, and clamp the shrinkage to prevent size from going negative.
-                RectangleF shrunkDrawRectangle = Source.DrawRectangle.Normalize();
-                shrunkDrawRectangle = shrunkDrawRectangle.Shrink(new Vector2(Math.Min(shrunkDrawRectangle.Width / 2, shrinkage), Math.Min(shrunkDrawRectangle.Height / 2, shrinkage)));
+                    // Normalise to handle negative sizes, and clamp the shrinkage to prevent size from going negative.
+                    RectangleF normalizedDrawRect = Source.DrawRectangle.Normalize();
+                    RectangleF shrunkDrawRectangle = normalizedDrawRect.Shrink(new Vector2(Math.Min(normalizedDrawRect.Width / 2, shrinkage), Math.Min(normalizedDrawRect.Height / 2, shrinkage)));
 
-                maskingInfo = !Source.Masking
-                    ? null
-                    : new MaskingInfo
+                    maskingInfo = new MaskingInfo
                     {
                         ScreenSpaceAABB = Source.ScreenSpaceDrawQuad.AABB,
-                        MaskingRect = Source.DrawRectangle.Normalize(),
+                        MaskingRect = normalizedDrawRect,
                         ConservativeScreenSpaceQuad = Quad.FromRectangle(shrunkDrawRectangle) * DrawInfo.Matrix,
                         ToMaskingSpace = DrawInfo.MatrixInverse,
                         CornerRadius = Source.effectiveCornerRadius,
@@ -105,6 +109,7 @@ namespace osu.Framework.Graphics.Containers
                         BlendRange = blendRange,
                         AlphaExponent = 1,
                     };
+                }
 
                 edgeEffect = Source.EdgeEffect;
                 screenSpaceMaskingQuad = null;

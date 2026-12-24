@@ -1238,8 +1238,9 @@ namespace osu.Framework.Graphics.Containers
         private static void addFromComposite(ulong frame, int treeIndex, bool forceNewDrawNode, ref int j, CompositeDrawable parentComposite, List<DrawNode> target)
         {
             SortedList<Drawable> children = parentComposite.aliveInternalChildren;
+            int childCount = children.Count;
 
-            for (int i = 0; i < children.Count; ++i)
+            for (int i = 0; i < childCount; ++i)
             {
                 Drawable drawable = children[i];
 
@@ -1248,18 +1249,21 @@ namespace osu.Framework.Graphics.Containers
 
                 if (!drawable.IsProxy)
                 {
-                    if (!drawable.IsPresent)
+                    if (!drawable.IsPresentFast)
                         continue;
 
                     if (drawable.IsMaskedAway)
                         continue;
 
-                    CompositeDrawable composite = drawable as CompositeDrawable;
-
-                    if (composite?.CanBeFlattened == true)
+                    if (drawable.IsComposite)
                     {
-                        addFromComposite(frame, treeIndex, forceNewDrawNode, ref j, composite, target);
-                        continue;
+                        CompositeDrawable composite = Unsafe.As<CompositeDrawable>(drawable);
+
+                        if (composite.CanBeFlattened)
+                        {
+                            addFromComposite(frame, treeIndex, forceNewDrawNode, ref j, composite, target);
+                            continue;
+                        }
                     }
                 }
 
@@ -1272,7 +1276,10 @@ namespace osu.Framework.Graphics.Containers
                 else
                 {
                     if (j < target.Count)
-                        target[j] = next;
+                    {
+                        if (!ReferenceEquals(target[j], next))
+                            target[j] = next;
+                    }
                     else
                         target.Add(next);
                     j++;
@@ -1288,19 +1295,30 @@ namespace osu.Framework.Graphics.Containers
 
             DrawNode node = base.GenerateDrawNodeSubtree(frame, treeIndex, forceNewDrawNode);
 
-            if (!(node is ICompositeDrawNode cNode))
+            List<DrawNode> children;
+
+            if (node is CompositeDrawableDrawNode compositeNode)
+            {
+                children = compositeNode.Children ??= new List<DrawNode>(aliveInternalChildren.Count);
+
+                if (!compositeNode.AddChildDrawNodes)
+                    return node;
+            }
+            else if (node is ICompositeDrawNode cNode)
+            {
+                children = cNode.Children ??= new List<DrawNode>(aliveInternalChildren.Count);
+
+                if (!cNode.AddChildDrawNodes)
+                    return node;
+            }
+            else
                 return null;
 
-            cNode.Children ??= new List<DrawNode>(aliveInternalChildren.Count);
+            int j = 0;
+            addFromComposite(frame, treeIndex, forceNewDrawNode, ref j, this, children);
 
-            if (cNode.AddChildDrawNodes)
-            {
-                int j = 0;
-                addFromComposite(frame, treeIndex, forceNewDrawNode, ref j, this, cNode.Children);
-
-                if (j < cNode.Children.Count)
-                    cNode.Children.RemoveRange(j, cNode.Children.Count - j);
-            }
+            if (j < children.Count)
+                children.RemoveRange(j, children.Count - j);
 
             return node;
         }

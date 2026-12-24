@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using osu.Framework.Allocation;
+using osu.Framework.Lists;
 using osu.Framework.Timing;
 using osu.Framework.Utils;
 
@@ -51,6 +52,9 @@ namespace osu.Framework.Graphics.Transforms
         /// <returns>An enumeration over the transforms for the target member.</returns>
         public IEnumerable<Transform> TransformsForTargetMember(string targetMember) =>
             getTrackerFor(targetMember)?.Transforms ?? Enumerable.Empty<Transform>();
+
+        internal SortedList<Transform> GetTransformsForTargetMember(string targetMember) =>
+            getTrackerFor(targetMember)?.Transforms;
 
         /// <summary>
         /// The end time in milliseconds of the latest transform enqueued for this <see cref="Transformable"/>.
@@ -106,9 +110,10 @@ namespace osu.Framework.Graphics.Transforms
         {
             if (targetGroupingTrackers != null)
             {
-                foreach (var t in targetGroupingTrackers)
+                for (int i = 0; i < targetGroupingTrackers.Count; i++)
                 {
-                    if (t.TargetMembers.Contains(targetMember))
+                    var t = targetGroupingTrackers[i];
+                    if (t.HasTargetMember(targetMember))
                         return t;
                 }
             }

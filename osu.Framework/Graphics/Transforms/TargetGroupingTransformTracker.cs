@@ -20,7 +20,7 @@ namespace osu.Framework.Graphics.Transforms
         /// <summary>
         /// A list of <see cref="Transform"/>s associated with the <see cref="TargetGrouping"/>.
         /// </summary>
-        public IReadOnlyList<Transform> Transforms => transforms;
+        public SortedList<Transform> Transforms => transforms;
 
         /// <summary>
         /// The member this instance is tracking.
@@ -48,6 +48,8 @@ namespace osu.Framework.Graphics.Transforms
         /// All <see cref="Transform.TargetMember"/>s which are handled by this tracker.
         /// </summary>
         public IEnumerable<string> TargetMembers => targetMembers;
+
+        public bool HasTargetMember(string targetMember) => targetMembers.Contains(targetMember);
 
         private readonly HashSet<string> targetMembers = new HashSet<string>();
 

@@ -1976,7 +1976,8 @@ namespace osu.Framework.Graphics.Containers
 
         private void autoSizeResizeTo(Vector2 newSize, double duration = 0, Easing easing = Easing.None)
         {
-            var currentTransform = TransformsForTargetMember(nameof(baseSize)).FirstOrDefault() as AutoSizeTransform;
+            var transforms = GetTransformsForTargetMember(nameof(baseSize));
+            var currentTransform = transforms != null && transforms.Count > 0 ? transforms[0] as AutoSizeTransform : null;
 
             if ((currentTransform?.EndValue ?? Size) != newSize)
             {

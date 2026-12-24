@@ -86,29 +86,35 @@ namespace osu.Framework.Input.Bindings
 
         internal override bool BuildNonPositionalInputQueue(List<Drawable> queue, bool allowBlocking = true)
         {
-            if (!base.BuildNonPositionalInputQueue(queue, allowBlocking))
+            if (!Prioritised)
+                return base.BuildNonPositionalInputQueue(queue, allowBlocking);
+
+            if (!PropagateNonPositionalInputSubTree)
                 return false;
 
-            if (Prioritised)
-            {
-                queue.Remove(this);
-                queue.Add(this);
-            }
-
+            BuildNonPositionalInputQueueChildren(queue, allowBlocking);
+            queue.Add(this);
             return true;
         }
 
         internal override bool BuildPositionalInputQueue(Vector2 screenSpacePos, List<Drawable> queue)
         {
-            if (!base.BuildPositionalInputQueue(screenSpacePos, queue))
+            if (!Prioritised)
+                return base.BuildPositionalInputQueue(screenSpacePos, queue);
+
+            if (!PropagatePositionalInputSubTree)
                 return false;
 
-            if (Prioritised)
+            if (!ReceivePositionalInputAtSubTree(screenSpacePos))
             {
-                queue.Remove(this);
-                queue.Add(this);
+                if (HandlePositionalInput && ReceivePositionalInputAt(screenSpacePos))
+                    queue.Add(this);
+
+                return false;
             }
 
+            BuildPositionalInputQueueChildren(screenSpacePos, queue);
+            queue.Add(this);
             return true;
         }
 

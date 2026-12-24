@@ -1429,13 +1429,21 @@ namespace osu.Framework.Graphics.Containers
             if (!base.BuildNonPositionalInputQueue(queue, allowBlocking))
                 return false;
 
-            for (int i = 0; i < aliveInternalChildren.Count; ++i)
-            {
-                if (ShouldBeConsideredForInput(aliveInternalChildren[i]))
-                    aliveInternalChildren[i].BuildNonPositionalInputQueue(queue, allowBlocking);
-            }
-
+            BuildNonPositionalInputQueueChildren(queue, allowBlocking);
             return true;
+        }
+
+        internal void BuildNonPositionalInputQueueChildren(List<Drawable> queue, bool allowBlocking)
+        {
+            var children = aliveInternalChildren;
+            int count = children.Count;
+
+            for (int i = 0; i < count; ++i)
+            {
+                Drawable child = children[i];
+                if (ShouldBeConsideredForInput(child))
+                    child.BuildNonPositionalInputQueue(queue, allowBlocking);
+            }
         }
 
         /// <summary>
@@ -1457,13 +1465,21 @@ namespace osu.Framework.Graphics.Containers
             if (!ReceivePositionalInputAtSubTree(screenSpacePos))
                 return false;
 
-            for (int i = 0; i < aliveInternalChildren.Count; ++i)
-            {
-                if (ShouldBeConsideredForInput(aliveInternalChildren[i]))
-                    aliveInternalChildren[i].BuildPositionalInputQueue(screenSpacePos, queue);
-            }
-
+            BuildPositionalInputQueueChildren(screenSpacePos, queue);
             return true;
+        }
+
+        internal void BuildPositionalInputQueueChildren(Vector2 screenSpacePos, List<Drawable> queue)
+        {
+            var children = aliveInternalChildren;
+            int count = children.Count;
+
+            for (int i = 0; i < count; ++i)
+            {
+                Drawable child = children[i];
+                if (ShouldBeConsideredForInput(child))
+                    child.BuildPositionalInputQueue(screenSpacePos, queue);
+            }
         }
 
         #endregion

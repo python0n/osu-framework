@@ -54,11 +54,8 @@ namespace osu.Framework.Graphics.Containers
             internalChildren = new SortedList<Drawable>(childComparer);
             aliveInternalChildren = new SortedList<Drawable>(childComparer);
 
-            // Validate initially. Done before the layout is added below to prevent a callback to this composite.
-            childrenSizeDependencies.Validate();
-
-            AddLayout(childrenSizeDependencies);
-            AddLayout(childMaskingBoundsBacking);
+            // Validate childrenSizeDependencies initially without triggering ValidateSuperTree.
+            validBuiltInLayouts = BuiltInLayout.ChildrenSizeDependencies;
         }
 
         /// <summary>
@@ -906,7 +903,7 @@ namespace osu.Framework.Graphics.Containers
         /// If the return value is false, then children are not updated and
         /// <see cref="UpdateAfterChildren"/> is not called.
         /// </summary>
-        protected virtual bool RequiresChildrenUpdate => !IsMaskedAway || !childrenSizeDependencies.IsValid;
+        protected virtual bool RequiresChildrenUpdate => !IsMaskedAway || !ChildrenSizeDependenciesIsValid;
 
         public override bool UpdateSubTree()
         {
@@ -1000,12 +997,20 @@ namespace osu.Framework.Graphics.Containers
         /// <returns>The <see cref="RectangleF"/> to be used as the masking bounds for <see cref="AliveInternalChildren"/>.</returns>
         protected virtual RectangleF ComputeChildMaskingBounds() => Masking ? RectangleF.Intersect(ComputeMaskingBounds(), ScreenSpaceDrawQuad.AABBFloat) : ComputeMaskingBounds();
 
-        private readonly LayoutValue<RectangleF> childMaskingBoundsBacking = new LayoutValue<RectangleF>(Invalidation.DrawInfo | Invalidation.RequiredParentSizeToFit | Invalidation.Presence);
+        private RectangleF childMaskingBoundsValue;
 
         /// <summary>
         /// The <see cref="RectangleF"/> to be used as the masking bounds for all <see cref="AliveInternalChildren"/>.
         /// </summary>
-        public RectangleF ChildMaskingBounds => childMaskingBoundsBacking.IsValid ? childMaskingBoundsBacking : childMaskingBoundsBacking.Value = ComputeChildMaskingBounds();
+        public RectangleF ChildMaskingBounds => (validBuiltInLayouts & BuiltInLayout.ChildMaskingBounds) != 0 ? childMaskingBoundsValue : refreshChildMaskingBounds();
+
+        private RectangleF refreshChildMaskingBounds()
+        {
+            RectangleF value = ComputeChildMaskingBounds();
+            childMaskingBoundsValue = value;
+            ValidateBuiltInLayout(BuiltInLayout.ChildMaskingBounds, DRAW_INFO_INVALIDATION);
+            return value;
+        }
 
         /// <summary>
         /// Invoked after <see cref="UpdateChildrenLife"/> and <see cref="Drawable.IsPresent"/> state checks have taken place,
@@ -1090,7 +1095,7 @@ namespace osu.Framework.Graphics.Containers
         {
             // Store the current state of the children size dependencies.
             // This state may be restored later if the invalidation proved to be unnecessary.
-            bool wasValid = childrenSizeDependencies.IsValid;
+            bool wasValid = ChildrenSizeDependenciesIsValid;
 
             // The invalidation still needs to occur as normal, since a derived CompositeDrawable may want to respond to children size invalidations.
             Invalidate(invalidation, InvalidationSource.Child);
@@ -1103,7 +1108,7 @@ namespace osu.Framework.Graphics.Containers
 
             // If no remaining axes remain, then children size dependencies can immediately be re-validated as the auto-sized size would not change.
             if (wasValid && axes == Axes.None)
-                childrenSizeDependencies.Validate();
+                validateChildrenSizeDependencies();
         }
 
         #endregion
@@ -1276,7 +1281,7 @@ namespace osu.Framework.Graphics.Containers
             base.ClearTransformsAfter(time, propagateChildren, targetMember);
 
             if (AutoSizeAxes != Axes.None && AutoSizeDuration > 0)
-                childrenSizeDependencies.Invalidate();
+                invalidateChildrenSizeDependencies();
 
             if (!propagateChildren)
                 return;
@@ -1824,9 +1829,9 @@ namespace osu.Framework.Graphics.Containers
                 autoSizeAxes = value;
 
                 if (value == Axes.None)
-                    childrenSizeDependencies.Validate();
+                    validateChildrenSizeDependencies();
                 else
-                    childrenSizeDependencies.Invalidate();
+                    invalidateChildrenSizeDependencies();
 
                 OnSizingChanged();
             }
@@ -1850,11 +1855,21 @@ namespace osu.Framework.Graphics.Containers
         internal event Action OnAutoSize;
 
         /// <summary>
-        /// Whether the <see cref="childrenSizeDependencies"/> layout is valid.
+        /// Whether the children size dependencies layout is valid.
         /// </summary>
-        internal bool ChildrenSizeDependenciesIsValid => childrenSizeDependencies.IsValid;
+        internal bool ChildrenSizeDependenciesIsValid => (validBuiltInLayouts & BuiltInLayout.ChildrenSizeDependencies) != 0;
 
-        private readonly LayoutValue childrenSizeDependencies = new LayoutValue(Invalidation.RequiredParentSizeToFit | Invalidation.Presence, InvalidationSource.Child);
+        private void validateChildrenSizeDependencies() =>
+            ValidateBuiltInLayout(BuiltInLayout.ChildrenSizeDependencies, Invalidation.RequiredParentSizeToFit | Invalidation.Presence);
+
+        private void invalidateChildrenSizeDependencies()
+        {
+            if ((validBuiltInLayouts & BuiltInLayout.ChildrenSizeDependencies) == 0)
+                return;
+
+            validBuiltInLayouts &= ~BuiltInLayout.ChildrenSizeDependencies;
+            FrameStatistics.Increment(StatisticsCounterType.Invalidations);
+        }
 
         public override float Width
         {
@@ -1978,10 +1993,10 @@ namespace osu.Framework.Graphics.Containers
 
             try
             {
-                if (!childrenSizeDependencies.IsValid)
+                if (!ChildrenSizeDependenciesIsValid)
                 {
                     updateAutoSize();
-                    childrenSizeDependencies.Validate();
+                    validateChildrenSizeDependencies();
                 }
             }
             finally

@@ -59,16 +59,39 @@ namespace osu.Framework.Graphics
         [Resolved(CanBeNull = true)]
         private IRenderer renderer { get; set; }
 
+        private protected const Invalidation DRAW_INFO_INVALIDATION = Invalidation.DrawInfo | Invalidation.RequiredParentSizeToFit | Invalidation.Presence;
+
+        [Flags]
+        private protected enum BuiltInLayout : byte
+        {
+            None = 0,
+            DrawInfo = 1 << 0,
+            DrawSize = 1 << 1,
+            ScreenSpaceDrawQuad = 1 << 2,
+            Masking = 1 << 3,
+            RequiredParentSizeToFit = 1 << 4,
+            DrawColourInfo = 1 << 5,
+            ChildMaskingBounds = 1 << 6,
+            ChildrenSizeDependencies = 1 << 7,
+
+            DrawInfoGroup = DrawInfo | DrawSize | ScreenSpaceDrawQuad | Masking | ChildMaskingBounds,
+        }
+
+        private protected BuiltInLayout validBuiltInLayouts;
+
+        private protected void ValidateBuiltInLayout(BuiltInLayout layout, Invalidation invalidation)
+        {
+            if ((validBuiltInLayouts & layout) != 0)
+                return;
+
+            validBuiltInLayouts |= layout;
+            ValidateSuperTree(invalidation);
+            FrameStatistics.Increment(StatisticsCounterType.Refreshes);
+        }
+
         protected Drawable()
         {
             total_count.Value++;
-
-            AddLayout(drawInfoBacking);
-            AddLayout(drawSizeBacking);
-            AddLayout(screenSpaceDrawQuadBacking);
-            AddLayout(drawColourInfoBacking);
-            AddLayout(requiredParentSizeToFitBacking);
-            AddLayout(maskingBacking);
         }
 
         private static readonly GlobalStatistic<int> total_count = GlobalStatistics.Get<int>(nameof(Drawable), "Total constructed");
@@ -512,7 +535,8 @@ namespace osu.Framework.Graphics
             return parent.ChildMaskingBounds;
         }
 
-        private RectangleF? lastMaskingBounds;
+        private RectangleF lastMaskingBounds;
+        private bool hasLastMaskingBounds;
 
         /// <summary>
         /// Updates all masking calculations for this <see cref="Drawable"/>.
@@ -525,14 +549,20 @@ namespace osu.Framework.Graphics
                 return false;
 
             var maskingBounds = ComputeMaskingBounds();
-
-            if (!maskingBacking.IsValid || lastMaskingBounds != maskingBounds)
-            {
-                lastMaskingBounds = maskingBounds;
-                IsMaskedAway = maskingBacking.Value = ComputeIsMaskedAway(maskingBounds);
-            }
+            updateMasking(in maskingBounds);
 
             return true;
+        }
+
+        private void updateMasking(in RectangleF maskingBounds)
+        {
+            if ((validBuiltInLayouts & BuiltInLayout.Masking) == 0 || !hasLastMaskingBounds || lastMaskingBounds != maskingBounds)
+            {
+                lastMaskingBounds = maskingBounds;
+                hasLastMaskingBounds = true;
+                IsMaskedAway = ComputeIsMaskedAway(maskingBounds);
+                ValidateBuiltInLayout(BuiltInLayout.Masking, DRAW_INFO_INVALIDATION);
+            }
         }
 
         /// <summary>
@@ -822,12 +852,20 @@ namespace osu.Framework.Graphics
             }
         }
 
-        private readonly LayoutValue<Vector2> drawSizeBacking = new LayoutValue<Vector2>(Invalidation.DrawInfo | Invalidation.RequiredParentSizeToFit | Invalidation.Presence);
+        private Vector2 drawSizeValue;
 
         /// <summary>
         /// Absolute size of this Drawable in the <see cref="Parent"/>'s coordinate system.
         /// </summary>
-        public Vector2 DrawSize => drawSizeBacking.IsValid ? drawSizeBacking : drawSizeBacking.Value = ApplyRelativeAxes(RelativeSizeAxes, Size, FillMode);
+        public Vector2 DrawSize => (validBuiltInLayouts & BuiltInLayout.DrawSize) != 0 ? drawSizeValue : refreshDrawSize();
+
+        private Vector2 refreshDrawSize()
+        {
+            Vector2 value = ApplyRelativeAxes(RelativeSizeAxes, Size, FillMode);
+            drawSizeValue = value;
+            ValidateBuiltInLayout(BuiltInLayout.DrawSize, DRAW_INFO_INVALIDATION);
+            return value;
+        }
 
         /// <summary>
         /// X component of <see cref="DrawSize"/>.
@@ -1587,18 +1625,24 @@ namespace osu.Framework.Graphics
         /// </summary>
         internal bool IsMaskedAway { get; private set; }
 
-        private readonly LayoutValue<bool> maskingBacking = new LayoutValue<bool>(Invalidation.DrawInfo | Invalidation.RequiredParentSizeToFit | Invalidation.Presence);
-
-        private readonly LayoutValue<Quad> screenSpaceDrawQuadBacking = new LayoutValue<Quad>(Invalidation.DrawInfo | Invalidation.RequiredParentSizeToFit | Invalidation.Presence);
+        private Quad screenSpaceDrawQuadValue;
 
         protected virtual Quad ComputeScreenSpaceDrawQuad() => ToScreenSpace(DrawRectangle);
 
         /// <summary>
         /// The screen-space quad this drawable occupies.
         /// </summary>
-        public virtual Quad ScreenSpaceDrawQuad => screenSpaceDrawQuadBacking.IsValid ? screenSpaceDrawQuadBacking : screenSpaceDrawQuadBacking.Value = ComputeScreenSpaceDrawQuad();
+        public virtual Quad ScreenSpaceDrawQuad => (validBuiltInLayouts & BuiltInLayout.ScreenSpaceDrawQuad) != 0 ? screenSpaceDrawQuadValue : refreshScreenSpaceDrawQuad();
 
-        private readonly LayoutValue<DrawInfo> drawInfoBacking = new LayoutValue<DrawInfo>(Invalidation.DrawInfo | Invalidation.RequiredParentSizeToFit | Invalidation.Presence);
+        private Quad refreshScreenSpaceDrawQuad()
+        {
+            Quad value = ComputeScreenSpaceDrawQuad();
+            screenSpaceDrawQuadValue = value;
+            ValidateBuiltInLayout(BuiltInLayout.ScreenSpaceDrawQuad, DRAW_INFO_INVALIDATION);
+            return value;
+        }
+
+        private DrawInfo drawInfoValue;
 
         private DrawInfo computeDrawInfo()
         {
@@ -1618,22 +1662,30 @@ namespace osu.Framework.Graphics
         /// <summary>
         /// Contains the linear transformation of this <see cref="Drawable"/> that is used during draw.
         /// </summary>
-        public virtual DrawInfo DrawInfo => drawInfoBacking.IsValid ? drawInfoBacking : drawInfoBacking.Value = computeDrawInfo();
+        public virtual DrawInfo DrawInfo => (validBuiltInLayouts & BuiltInLayout.DrawInfo) != 0 ? drawInfoValue : refreshDrawInfo();
 
-        private readonly LayoutValue<DrawColourInfo> drawColourInfoBacking = new LayoutValue<DrawColourInfo>(
-            Invalidation.Colour | Invalidation.DrawInfo | Invalidation.RequiredParentSizeToFit | Invalidation.Presence,
-            conditions: (s, i) =>
-            {
-                if ((i & Invalidation.Colour) > 0)
-                    return true;
+        private DrawInfo refreshDrawInfo()
+        {
+            DrawInfo value = computeDrawInfo();
+            drawInfoValue = value;
+            ValidateBuiltInLayout(BuiltInLayout.DrawInfo, DRAW_INFO_INVALIDATION);
+            return value;
+        }
 
-                return !s.Colour.HasSingleColour || (s.drawColourInfoBacking.IsValid && !s.drawColourInfoBacking.Value.Colour.HasSingleColour);
-            });
+        private DrawColourInfo drawColourInfoValue;
 
         /// <summary>
         /// Contains the colour and blending information of this <see cref="Drawable"/> that are used during draw.
         /// </summary>
-        public virtual DrawColourInfo DrawColourInfo => drawColourInfoBacking.IsValid ? drawColourInfoBacking : drawColourInfoBacking.Value = computeDrawColourInfo();
+        public virtual DrawColourInfo DrawColourInfo => (validBuiltInLayouts & BuiltInLayout.DrawColourInfo) != 0 ? drawColourInfoValue : refreshDrawColourInfo();
+
+        private DrawColourInfo refreshDrawColourInfo()
+        {
+            DrawColourInfo value = computeDrawColourInfo();
+            drawColourInfoValue = value;
+            ValidateBuiltInLayout(BuiltInLayout.DrawColourInfo, Invalidation.Colour | DRAW_INFO_INVALIDATION);
+            return value;
+        }
 
         private DrawColourInfo computeDrawColourInfo()
         {
@@ -1673,7 +1725,7 @@ namespace osu.Framework.Graphics
             return ci;
         }
 
-        private readonly LayoutValue<Vector2> requiredParentSizeToFitBacking = new LayoutValue<Vector2>(Invalidation.RequiredParentSizeToFit);
+        private Vector2 requiredParentSizeToFitValue;
 
         private Vector2 computeRequiredParentSizeToFit()
         {
@@ -1717,7 +1769,15 @@ namespace osu.Framework.Graphics
         /// zero in that dimension; i.e. we no longer fit into the parent.
         /// This behavior is prominent with non-centre and non-custom <see cref="Anchor"/> values.
         /// </summary>
-        internal Vector2 RequiredParentSizeToFit => requiredParentSizeToFitBacking.IsValid ? requiredParentSizeToFitBacking : requiredParentSizeToFitBacking.Value = computeRequiredParentSizeToFit();
+        internal Vector2 RequiredParentSizeToFit => (validBuiltInLayouts & BuiltInLayout.RequiredParentSizeToFit) != 0 ? requiredParentSizeToFitValue : refreshRequiredParentSizeToFit();
+
+        private Vector2 refreshRequiredParentSizeToFit()
+        {
+            Vector2 value = computeRequiredParentSizeToFit();
+            requiredParentSizeToFitValue = value;
+            ValidateBuiltInLayout(BuiltInLayout.RequiredParentSizeToFit, Invalidation.RequiredParentSizeToFit);
+            return value;
+        }
 
         /// <summary>
         /// The flags which this <see cref="Drawable"/> has been invalidated with, grouped by <see cref="InvalidationSource"/>.
@@ -1810,7 +1870,52 @@ namespace osu.Framework.Graphics
             // A DrawNode invalidation always invalidates.
             bool anyInvalidated = (invalidation & Invalidation.DrawNode) > 0;
 
-            // Invalidate all layout members
+            // Invalidate built-in layouts directly without linked-list traversal.
+            if ((source & InvalidationSource.Default) != 0)
+            {
+                BuiltInLayout toInvalidate = BuiltInLayout.None;
+
+                if ((invalidation & DRAW_INFO_INVALIDATION) != 0)
+                {
+                    toInvalidate |= BuiltInLayout.DrawInfoGroup;
+
+                    if ((invalidation & Invalidation.RequiredParentSizeToFit) != 0)
+                        toInvalidate |= BuiltInLayout.RequiredParentSizeToFit;
+
+                    if ((validBuiltInLayouts & BuiltInLayout.DrawColourInfo) != 0
+                        && ((invalidation & Invalidation.Colour) != 0
+                            || !colour.HasSingleColour
+                            || !drawColourInfoValue.Colour.HasSingleColour))
+                    {
+                        toInvalidate |= BuiltInLayout.DrawColourInfo;
+                    }
+                }
+                else if ((invalidation & Invalidation.Colour) != 0)
+                {
+                    toInvalidate |= BuiltInLayout.DrawColourInfo;
+                }
+
+                BuiltInLayout invalidated = validBuiltInLayouts & toInvalidate;
+
+                if (invalidated != BuiltInLayout.None)
+                {
+                    validBuiltInLayouts &= ~invalidated;
+                    anyInvalidated = true;
+                    FrameStatistics.Add(StatisticsCounterType.Invalidations, System.Numerics.BitOperations.PopCount((uint)invalidated));
+                }
+            }
+            else if (source == InvalidationSource.Child)
+            {
+                if ((invalidation & (Invalidation.RequiredParentSizeToFit | Invalidation.Presence)) != 0
+                    && (validBuiltInLayouts & BuiltInLayout.ChildrenSizeDependencies) != 0)
+                {
+                    validBuiltInLayouts &= ~BuiltInLayout.ChildrenSizeDependencies;
+                    anyInvalidated = true;
+                    FrameStatistics.Increment(StatisticsCounterType.Invalidations);
+                }
+            }
+
+            // Invalidate any custom layout members
             LayoutMember nextLayout = layoutList;
 
             while (nextLayout != null)

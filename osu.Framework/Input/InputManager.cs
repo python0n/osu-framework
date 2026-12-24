@@ -40,6 +40,11 @@ namespace osu.Framework.Input
         public static volatile bool PrioritizePointerBeforeKeyboard;
 
         /// <summary>
+        /// When enabled, contiguous mouse and pen motion inputs within a single update are coalesced.
+        /// </summary>
+        public static volatile bool CoalesceMouseMotion;
+
+        /// <summary>
         /// The initial delay before key repeat begins.
         /// </summary>
         private const int repeat_initial_delay = 250;
@@ -580,6 +585,10 @@ namespace osu.Framework.Input
             }
 
             mouseSourceDebounceTimeRemaining -= elapsed;
+
+            if (CoalesceMouseMotion && inputs.Count > 1)
+                coalesceMouseMotion(inputs);
+
             return inputs;
 
             void collectFromHandler(InputHandler h)
@@ -621,6 +630,68 @@ namespace osu.Framework.Input
                 if (mouseSource == h)
                     reachedPreviousMouseSource = true;
             }
+        }
+
+        private static void coalesceMouseMotion(List<IInput> list)
+        {
+            int writeIndex = 0;
+            int readIndex = 0;
+
+            while (readIndex < list.Count)
+            {
+                IInput curr = list[readIndex];
+                Type currType = curr.GetType();
+
+                if (currType == typeof(MousePositionRelativeInput) || currType == typeof(MousePositionRelativeInputFromPen))
+                {
+                    var firstRel = (MousePositionRelativeInput)curr;
+                    TabletPenDeviceType? penDevice = (curr as MousePositionRelativeInputFromPen)?.DeviceType;
+                    Vector2 delta = firstRel.Delta;
+                    int next = readIndex + 1;
+
+                    while (next < list.Count
+                           && list[next].GetType() == currType
+                           && (penDevice == null || ((MousePositionRelativeInputFromPen)list[next]).DeviceType == penDevice.Value))
+                    {
+                        delta += ((MousePositionRelativeInput)list[next]).Delta;
+                        next++;
+                    }
+
+                    list[writeIndex++] = next == readIndex + 1
+                        ? firstRel
+                        : penDevice != null
+                            ? new MousePositionRelativeInputFromPen { Delta = delta, DeviceType = penDevice.Value }
+                            : new MousePositionRelativeInput { Delta = delta };
+
+                    readIndex = next;
+                    continue;
+                }
+
+                if (currType == typeof(MousePositionAbsoluteInput) || currType == typeof(MousePositionAbsoluteInputFromPen))
+                {
+                    TabletPenDeviceType? penDevice = (curr as MousePositionAbsoluteInputFromPen)?.DeviceType;
+                    IInput lastAbs = curr;
+                    int next = readIndex + 1;
+
+                    while (next < list.Count
+                           && list[next].GetType() == currType
+                           && (penDevice == null || ((MousePositionAbsoluteInputFromPen)list[next]).DeviceType == penDevice.Value))
+                    {
+                        lastAbs = list[next];
+                        next++;
+                    }
+
+                    list[writeIndex++] = lastAbs;
+                    readIndex = next;
+                    continue;
+                }
+
+                list[writeIndex++] = curr;
+                readIndex++;
+            }
+
+            if (writeIndex < list.Count)
+                list.RemoveRange(writeIndex, list.Count - writeIndex);
         }
 
         private readonly List<Drawable> inputQueue = new List<Drawable>();

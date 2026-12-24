@@ -77,7 +77,54 @@ namespace osu.Framework.Graphics
             DrawInfoGroup = DrawInfo | DrawSize | ScreenSpaceDrawQuad | Masking | ChildMaskingBounds,
         }
 
+        [Flags]
+        internal enum TypeOverrideFlags : byte
+        {
+            None = 0,
+            HasCustomIsPresent = 1 << 0,
+            HasCustomUpdateSubTreeMasking = 1 << 1,
+            HasCustomComputeMaskingBounds = 1 << 2,
+            HasCustomRequiresChildrenUpdate = 1 << 3,
+            HasCustomShouldBeAlive = 1 << 4,
+
+            All = HasCustomIsPresent | HasCustomUpdateSubTreeMasking | HasCustomComputeMaskingBounds | HasCustomRequiresChildrenUpdate | HasCustomShouldBeAlive,
+        }
+
+        private static readonly ConcurrentDictionary<Type, TypeOverrideFlags> override_flags_cache = new ConcurrentDictionary<Type, TypeOverrideFlags>();
+
+        private static TypeOverrideFlags getOverrideFlags(Type type) =>
+            override_flags_cache.TryGetValue(type, out var flags) ? flags : computeOverrideFlags(type);
+
+        private static TypeOverrideFlags computeOverrideFlags(Type type)
+        {
+            TypeOverrideFlags flags = TypeOverrideFlags.None;
+
+            if (type.GetProperty(nameof(IsPresent), BindingFlags.Instance | BindingFlags.Public)?.GetGetMethod()?.DeclaringType != typeof(Drawable)
+                || type.GetProperty(nameof(DrawScale), BindingFlags.Instance | BindingFlags.NonPublic)?.GetGetMethod(true)?.DeclaringType != typeof(Drawable))
+                flags |= TypeOverrideFlags.HasCustomIsPresent;
+
+            Type maskingDeclaringType = type.GetMethod(nameof(UpdateSubTreeMasking), BindingFlags.Instance | BindingFlags.Public, Type.EmptyTypes)?.DeclaringType;
+            if (maskingDeclaringType != typeof(Drawable) && maskingDeclaringType != typeof(CompositeDrawable))
+                flags |= TypeOverrideFlags.HasCustomUpdateSubTreeMasking;
+
+            if (type.GetMethod(nameof(ComputeMaskingBounds), BindingFlags.Instance | BindingFlags.Public, Type.EmptyTypes)?.DeclaringType != typeof(Drawable))
+                flags |= TypeOverrideFlags.HasCustomComputeMaskingBounds;
+
+            if (typeof(CompositeDrawable).IsAssignableFrom(type)
+                && type.GetProperty("RequiresChildrenUpdate", BindingFlags.Instance | BindingFlags.NonPublic)?.GetGetMethod(true)?.DeclaringType != typeof(CompositeDrawable))
+                flags |= TypeOverrideFlags.HasCustomRequiresChildrenUpdate;
+
+            if (type.GetProperty(nameof(ShouldBeAlive), BindingFlags.Instance | BindingFlags.NonPublic)?.GetGetMethod(true)?.DeclaringType != typeof(Drawable)
+                || type.GetProperty(nameof(LifetimeStart), BindingFlags.Instance | BindingFlags.Public)?.GetGetMethod()?.DeclaringType != typeof(Drawable)
+                || type.GetProperty(nameof(LifetimeEnd), BindingFlags.Instance | BindingFlags.Public)?.GetGetMethod()?.DeclaringType != typeof(Drawable))
+                flags |= TypeOverrideFlags.HasCustomShouldBeAlive;
+
+            return override_flags_cache[type] = flags;
+        }
+
         private protected BuiltInLayout validBuiltInLayouts;
+        internal TypeOverrideFlags OverrideFlags = TypeOverrideFlags.All;
+        internal bool IsComposite;
 
         private protected void ValidateBuiltInLayout(BuiltInLayout layout, Invalidation invalidation)
         {
@@ -297,6 +344,7 @@ namespace osu.Framework.Graphics
 
             RequestsNonPositionalInput = HandleInputCache.RequestsNonPositionalInput(this);
             RequestsPositionalInput = HandleInputCache.RequestsPositionalInput(this);
+            OverrideFlags = getOverrideFlags(GetType());
 
             RequestsNonPositionalInputSubTree = RequestsNonPositionalInput;
             RequestsPositionalInputSubTree = RequestsPositionalInput;
@@ -506,7 +554,7 @@ namespace osu.Framework.Graphics
 
             UpdateTransforms();
 
-            if (!IsPresent)
+            if (!IsPresentFast)
                 return true;
 
             if (scheduler != null)
@@ -545,16 +593,16 @@ namespace osu.Framework.Graphics
         /// <returns>Whether masking calculations have taken place.</returns>
         public virtual bool UpdateSubTreeMasking()
         {
-            if (!IsPresent)
+            if (!IsPresentFast)
                 return false;
 
             var maskingBounds = ComputeMaskingBounds();
-            updateMasking(in maskingBounds);
+            UpdateMasking(in maskingBounds);
 
             return true;
         }
 
-        private void updateMasking(in RectangleF maskingBounds)
+        internal void UpdateMasking(in RectangleF maskingBounds)
         {
             if ((validBuiltInLayouts & BuiltInLayout.Masking) == 0 || !hasLastMaskingBounds || lastMaskingBounds != maskingBounds)
             {
@@ -1379,6 +1427,10 @@ namespace osu.Framework.Graphics
         /// </summary>
         public virtual bool IsPresent => AlwaysPresent || (Alpha > visibility_cutoff && DrawScale.X != 0 && DrawScale.Y != 0);
 
+        internal bool IsPresentFast => (OverrideFlags & TypeOverrideFlags.HasCustomIsPresent) != 0
+            ? IsPresent
+            : (alwaysPresent || (alpha > visibility_cutoff && scale.X != 0 && scale.Y != 0));
+
         private bool alwaysPresent;
 
         /// <summary>
@@ -1516,6 +1568,18 @@ namespace osu.Framework.Graphics
             }
         }
 
+        internal bool IsAliveAndShouldRemainAlive()
+        {
+            if (!IsAlive || (OverrideFlags & TypeOverrideFlags.HasCustomShouldBeAlive) != 0)
+                return false;
+
+            if (lifetimeStart == double.MinValue && lifetimeEnd == double.MaxValue)
+                return true;
+
+            double currentTime = Time.Current;
+            return currentTime >= lifetimeStart && currentTime < lifetimeEnd;
+        }
+
         /// <summary>
         /// Whether to remove the drawable from its parent's children when it's not alive.
         /// </summary>
@@ -1585,10 +1649,12 @@ namespace osu.Framework.Graphics
         /// </summary>
         public bool HasProxy => proxy != null;
 
+        private bool isProxy;
+
         /// <summary>
         /// True iff this <see cref="Drawable"/> is a proxy of any <see cref="Drawable"/>.
         /// </summary>
-        public bool IsProxy => Original != this;
+        public bool IsProxy => isProxy;
 
         private Drawable proxy;
 

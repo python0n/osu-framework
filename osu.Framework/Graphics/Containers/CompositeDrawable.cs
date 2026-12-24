@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using osuTK;
@@ -49,6 +50,8 @@ namespace osu.Framework.Graphics.Containers
         /// </summary>
         protected CompositeDrawable()
         {
+            IsComposite = true;
+
             var childComparer = new ChildComparer(this);
 
             internalChildren = new SortedList<Drawable>(childComparer);
@@ -718,11 +721,20 @@ namespace osu.Framework.Graphics.Containers
         /// <returns>Whether any child's alive state has changed.</returns>
         protected virtual bool CheckChildrenLife()
         {
+            var children = internalChildren;
+            if (children.Count == 0)
+                return false;
+
             bool anyAliveChanged = false;
 
-            for (int i = 0; i < internalChildren.Count; i++)
+            for (int i = 0; i < children.Count; i++)
             {
-                var state = checkChildLife(internalChildren[i]);
+                Drawable child = children[i];
+
+                if (child.IsAliveAndShouldRemainAlive())
+                    continue;
+
+                var state = checkChildLife(child);
 
                 anyAliveChanged |= state.HasFlagFast(ChildLifeStateChange.MadeAlive) || state.HasFlagFast(ChildLifeStateChange.MadeDead);
 
@@ -730,7 +742,7 @@ namespace osu.Framework.Graphics.Containers
                     i--;
             }
 
-            FrameStatistics.Add(StatisticsCounterType.CCL, internalChildren.Count);
+            FrameStatistics.Add(StatisticsCounterType.CCL, children.Count);
 
             return anyAliveChanged;
         }
@@ -916,7 +928,7 @@ namespace osu.Framework.Graphics.Containers
 
             // If we are not present then there is never a reason to check
             // for children, as they should never affect our present status.
-            if (!IsPresent || !RequiresChildrenUpdate) return false;
+            if (!IsPresentFast || !RequiresChildrenUpdate) return false;
 
             UpdateAfterChildrenLife();
 
@@ -969,16 +981,56 @@ namespace osu.Framework.Graphics.Containers
             if (IsMaskedAway)
                 return true;
 
-            if (aliveInternalChildren.Count == 0)
-                return true;
-
-            if (RequiresChildrenUpdate)
-            {
-                for (int i = 0; i < aliveInternalChildren.Count; i++)
-                    aliveInternalChildren[i].UpdateSubTreeMasking();
-            }
-
+            updateChildrenSubTreeMasking();
             return true;
+        }
+
+        private void updateChildrenSubTreeMasking()
+        {
+            var children = aliveInternalChildren;
+            int count = children.Count;
+
+            if (count == 0)
+                return;
+
+            if ((OverrideFlags & TypeOverrideFlags.HasCustomRequiresChildrenUpdate) != 0 && !RequiresChildrenUpdate)
+                return;
+
+            bool hasChildMaskingBounds = false;
+            RectangleF childMaskingBounds = default;
+
+            for (int i = 0; i < count; i++)
+            {
+                Drawable child = children[i];
+
+                if ((child.OverrideFlags & TypeOverrideFlags.HasCustomUpdateSubTreeMasking) != 0)
+                {
+                    child.UpdateSubTreeMasking();
+                    continue;
+                }
+
+                if (!child.IsPresentFast)
+                    continue;
+
+                if (!child.HasProxy && (child.OverrideFlags & TypeOverrideFlags.HasCustomComputeMaskingBounds) == 0)
+                {
+                    if (!hasChildMaskingBounds)
+                    {
+                        childMaskingBounds = ChildMaskingBounds;
+                        hasChildMaskingBounds = true;
+                    }
+
+                    child.UpdateMasking(in childMaskingBounds);
+                }
+                else
+                {
+                    RectangleF maskingBounds = child.ComputeMaskingBounds();
+                    child.UpdateMasking(in maskingBounds);
+                }
+
+                if (child.IsComposite && !child.IsMaskedAway)
+                    Unsafe.As<CompositeDrawable>(child).updateChildrenSubTreeMasking();
+            }
         }
 
         protected override bool ComputeIsMaskedAway(RectangleF maskingBounds)

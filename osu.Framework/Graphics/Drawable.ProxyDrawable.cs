@@ -16,6 +16,7 @@ namespace osu.Framework.Graphics
 
             internal ProxyDrawable(Drawable original)
             {
+                isProxy = true;
                 Original = original;
                 originalDrawNodes = (original as ProxyDrawable)?.originalDrawNodes ?? original.drawNodes;
 

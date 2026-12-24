@@ -106,7 +106,9 @@ namespace osu.Framework.Input
         /// Contains the previously hovered <see cref="Drawable"/>s prior to when
         /// <see cref="hoveredDrawables"/> got updated.
         /// </summary>
-        private readonly List<Drawable> lastHoveredDrawables = new List<Drawable>();
+        private List<Drawable> lastHoveredDrawables = new List<Drawable>();
+
+        private readonly HashSet<Drawable> hoveredDrawablesSet = new HashSet<Drawable>();
 
         /// <summary>
         /// Contains all hovered <see cref="Drawable"/>s in top-down order up to the first
@@ -114,7 +116,7 @@ namespace osu.Framework.Input
         /// Top-down in this case means reverse draw order, i.e. the front-most visible
         /// <see cref="Drawable"/> first, and <see cref="Container"/>s after their children.
         /// </summary>
-        private readonly List<Drawable> hoveredDrawables = new List<Drawable>();
+        private List<Drawable> hoveredDrawables = new List<Drawable>();
 
         /// <summary>
         /// The <see cref="Drawable"/> which returned true in its
@@ -486,11 +488,16 @@ namespace osu.Framework.Input
             foreach (var result in pendingInputs)
                 result.Apply(CurrentState, this);
 
+            bool positionalInputQueueValid = false;
+
             if (CurrentState.Mouse.IsPositionValid)
             {
                 Debug.Assert(highFrequencyDrawables.Count == 0);
 
-                foreach (var d in PositionalInputQueue)
+                var queue = PositionalInputQueue;
+                positionalInputQueueValid = true;
+
+                foreach (var d in queue)
                 {
                     if (d is IRequireHighFrequencyMousePosition)
                         highFrequencyDrawables.Add(d);
@@ -503,17 +510,19 @@ namespace osu.Framework.Input
                     lastMouseMove ??= new MouseMoveEvent(CurrentState);
 
                     PropagateBlockableEvent(highFrequencyDrawables.AsSlimReadOnly(), lastMouseMove);
+                    positionalInputQueueValid = false;
                 }
 
                 highFrequencyDrawables.Clear();
             }
 
-            updateKeyRepeat(CurrentState);
+            if (updateKeyRepeat(CurrentState))
+                positionalInputQueueValid = false;
 
             // Other inputs or drawable changes may affect hover even if
             // there were no mouse movements, so it must be updated every frame.
             if (!hoverEventsUpdated)
-                updateHoverEvents(CurrentState);
+                updateHoverEvents(CurrentState, positionalInputQueueValid);
 
             if (FocusedDrawable == null)
                 focusTopMostRequestingDrawable();
@@ -524,17 +533,22 @@ namespace osu.Framework.Input
             base.Update();
         }
 
-        private void updateKeyRepeat(InputState state)
+        private bool updateKeyRepeat(InputState state)
         {
-            if (!(keyboardRepeatKey is Key key)) return;
+            if (!(keyboardRepeatKey is Key key)) return false;
 
             keyboardRepeatTime -= Time.Elapsed;
+
+            bool repeated = false;
 
             while (keyboardRepeatTime < 0)
             {
                 GetButtonEventManagerFor(key).HandleRepeat(state);
                 keyboardRepeatTime += repeat_tick_rate;
+                repeated = true;
             }
+
+            return repeated;
         }
 
         private readonly List<IInput> inputs = new List<IInput>();
@@ -752,24 +766,74 @@ namespace osu.Framework.Input
         /// </summary>
         public virtual bool HandleHoverEvents => true;
 
-        private void updateHoverEvents(InputState state)
+        private void updateHoverEvents(InputState state, bool reusePositionalInputQueue = false)
         {
-            Drawable lastHoverHandledDrawable = hoverHandledDrawable;
-            hoverHandledDrawable = null;
-
-            lastHoveredDrawables.Clear();
-            lastHoveredDrawables.AddRange(hoveredDrawables);
-
-            hoveredDrawables.Clear();
+            SlimReadOnlyListWrapper<Drawable> queue = default;
+            int queueCount = 0;
 
             // New drawables shouldn't be hovered if the cursor isn't in the window
             if (HandleHoverEvents)
             {
-                // First, we need to construct hoveredDrawables for the current frame
-                foreach (Drawable d in PositionalInputQueue)
+                queue = reusePositionalInputQueue ? positionalInputQueue.AsSlimReadOnly() : PositionalInputQueue;
+                queueCount = queue.Count;
+            }
+
+            int prevCount = hoveredDrawables.Count;
+
+            // Fast path: if the hovered drawables list is completely unchanged, avoid clearing, copying, or mutating any lists.
+            if (prevCount == 0)
+            {
+                if (queueCount == 0)
                 {
+                    hoverHandledDrawable = null;
+                    hoverEventsUpdated = true;
+                    return;
+                }
+            }
+            else if (queueCount >= prevCount)
+            {
+                bool unchanged = true;
+
+                for (int i = 0; i < prevCount; i++)
+                {
+                    Drawable d = queue[i];
+
+                    if (!ReferenceEquals(hoveredDrawables[i], d) || !d.IsHovered)
+                    {
+                        unchanged = false;
+                        break;
+                    }
+                }
+
+                if (unchanged)
+                {
+                    if (ReferenceEquals(hoveredDrawables[prevCount - 1], hoverHandledDrawable)
+                        || (hoverHandledDrawable == null && queueCount == prevCount))
+                    {
+                        hoverEventsUpdated = true;
+                        return;
+                    }
+                }
+            }
+
+            Drawable lastHoverHandledDrawable = hoverHandledDrawable;
+            hoverHandledDrawable = null;
+
+            (lastHoveredDrawables, hoveredDrawables) = (hoveredDrawables, lastHoveredDrawables);
+            hoveredDrawables.Clear();
+
+            int matchedIndex = 0;
+
+            try
+            {
+                // First, we need to construct hoveredDrawables for the current frame
+                for (int i = 0; i < queueCount; i++)
+                {
+                    Drawable d = queue[i];
                     hoveredDrawables.Add(d);
-                    lastHoveredDrawables.Remove(d);
+
+                    if (matchedIndex < lastHoveredDrawables.Count && ReferenceEquals(lastHoveredDrawables[matchedIndex], d))
+                        matchedIndex++;
 
                     // Don't need to re-hover those that are already hovered
                     if (d.IsHovered)
@@ -792,13 +856,40 @@ namespace osu.Framework.Input
                         break;
                     }
                 }
-            }
 
-            // Unhover all previously hovered drawables which are no longer hovered.
-            foreach (Drawable d in lastHoveredDrawables)
+                // Unhover all previously hovered drawables which are no longer hovered.
+                if (matchedIndex < lastHoveredDrawables.Count)
+                {
+                    bool checkHoveredSet = hoveredDrawables.Count > 0;
+
+                    try
+                    {
+                        if (checkHoveredSet)
+                        {
+                            for (int i = 0; i < hoveredDrawables.Count; i++)
+                                hoveredDrawablesSet.Add(hoveredDrawables[i]);
+                        }
+
+                        for (int i = matchedIndex; i < lastHoveredDrawables.Count; i++)
+                        {
+                            Drawable d = lastHoveredDrawables[i];
+                            if (checkHoveredSet && hoveredDrawablesSet.Contains(d))
+                                continue;
+
+                            d.IsHovered = false;
+                            d.TriggerEvent(new HoverLostEvent(state));
+                        }
+                    }
+                    finally
+                    {
+                        if (checkHoveredSet)
+                            hoveredDrawablesSet.Clear();
+                    }
+                }
+            }
+            finally
             {
-                d.IsHovered = false;
-                d.TriggerEvent(new HoverLostEvent(state));
+                lastHoveredDrawables.Clear();
             }
 
             hoverEventsUpdated = true;

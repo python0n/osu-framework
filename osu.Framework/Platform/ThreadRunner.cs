@@ -22,6 +22,11 @@ namespace osu.Framework.Platform
     /// </summary>
     public class ThreadRunner
     {
+        /// <summary>
+        /// When enabled, <see cref="ExecutionMode.SingleThread"/> sleeps after swap instead of before Update and Draw.
+        /// </summary>
+        public static volatile bool UsePostSwapSingleThreadThrottle;
+
         private readonly InputThread mainThread;
 
         private readonly List<GameThread> threads = new List<GameThread>();
@@ -108,8 +113,13 @@ namespace osu.Framework.Platform
                 {
                     lock (threads)
                     {
+                        bool postSwapThrottle = UsePostSwapSingleThreadThrottle;
+
                         foreach (var t in threads)
-                            t.RunSingleFrame();
+                            t.RunSingleFrame(processClock: !postSwapThrottle || t != mainThread);
+
+                        if (postSwapThrottle)
+                            mainThread.FinishClockFrame();
                     }
 
                     break;

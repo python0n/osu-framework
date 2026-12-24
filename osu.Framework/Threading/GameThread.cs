@@ -293,12 +293,24 @@ namespace osu.Framework.Threading
         /// <summary>
         /// Runs a single frame, updating the execution state if required.
         /// </summary>
-        internal void RunSingleFrame()
+        internal void RunSingleFrame(bool processClock = true)
         {
-            var newState = processFrame();
+            var newState = processFrame(processClock);
 
             if (newState.HasValue)
                 setExitState(newState.Value);
+        }
+
+        /// <summary>
+        /// Finishes a frame whose clock processing was deferred from <see cref="RunSingleFrame"/>.
+        /// </summary>
+        internal void FinishClockFrame()
+        {
+            if (state.Value != GameThreadState.Running)
+                return;
+
+            MakeCurrent();
+            finishClockFrame();
         }
 
         /// <summary>
@@ -422,7 +434,7 @@ namespace osu.Framework.Threading
         /// Process a single frame of this thread's work.
         /// </summary>
         /// <returns>A potential execution state change.</returns>
-        private GameThreadState? processFrame()
+        private GameThreadState? processFrame(bool processClock = true)
         {
             if (state.Value != GameThreadState.Running)
                 // host could be in a suspended state. the input thread will still make calls to ProcessFrame so we can't throw.
@@ -457,10 +469,8 @@ namespace osu.Framework.Threading
                 using (Monitor?.BeginCollecting(PerformanceCollectionType.Work))
                     OnNewFrame?.Invoke();
 
-                using (Monitor?.BeginCollecting(PerformanceCollectionType.Sleep))
-                    Clock.ProcessFrame();
-
-                Monitor?.EndFrame();
+                if (processClock)
+                    finishClockFrame();
             }
             catch (Exception e)
             {
@@ -472,6 +482,14 @@ namespace osu.Framework.Threading
             }
 
             return null;
+        }
+
+        private void finishClockFrame()
+        {
+            using (Monitor?.BeginCollecting(PerformanceCollectionType.Sleep))
+                Clock.ProcessFrame();
+
+            Monitor?.EndFrame();
         }
 
         private void updateCulture()

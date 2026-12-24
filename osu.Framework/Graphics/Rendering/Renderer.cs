@@ -139,6 +139,7 @@ namespace osu.Framework.Graphics.Rendering
         private MaskingInfo currentMaskingInfo;
         private int lastActiveTextureUnit;
         private bool globalUniformsChanged;
+        private bool globalUniformBufferBound;
 
         private static readonly GlobalStatistic<int>[] flush_source_statistics;
 
@@ -215,6 +216,7 @@ namespace osu.Framework.Graphics.Rendering
             }
 
             globalUniformsChanged = true;
+            globalUniformBufferBound = false;
             currentActiveBatch = null;
             CurrentBlendingParameters = new BlendingParameters();
             currentMaskingInfo = default;
@@ -1016,7 +1018,11 @@ namespace osu.Framework.Graphics.Rendering
                 globalUniformsChanged = false;
             }
 
-            Shader.BindUniformBlock("g_GlobalUniforms", globalUniformBuffer!);
+            if (!globalUniformBufferBound)
+            {
+                Shader.BindUniformBlock("g_GlobalUniforms", globalUniformBuffer!);
+                globalUniformBufferBound = true;
+            }
 
             DrawVerticesImplementation(topology, vertexStart, verticesCount);
 

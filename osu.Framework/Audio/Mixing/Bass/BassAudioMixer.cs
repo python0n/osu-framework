@@ -140,10 +140,26 @@ namespace osu.Framework.Audio.Mixing.Bass
         {
             bool result = BassMix.ChannelAddFlag(channel.Handle, BassFlags.MixerChanPause);
 
-            if (flushMixer)
+            if (flushMixer && !hasOtherPlayingChannels(channel))
                 flush();
 
             return result;
+        }
+
+        private bool hasOtherPlayingChannels(IBassAudioChannel excluded)
+        {
+            for (int i = 0; i < activeChannels.Count; i++)
+            {
+                var activeChannel = activeChannels[i];
+
+                if (ReferenceEquals(activeChannel, excluded))
+                    continue;
+
+                if (ChannelIsActive(activeChannel) == PlaybackState.Playing)
+                    return true;
+            }
+
+            return false;
         }
 
         /// <summary>

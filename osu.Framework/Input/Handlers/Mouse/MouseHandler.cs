@@ -20,6 +20,11 @@ namespace osu.Framework.Input.Handlers.Mouse
     /// </summary>
     public class MouseHandler : InputHandler, IHasCursorSensitivity, INeedsMousePositionFeedback
     {
+        /// <summary>
+        /// When enabled, external pointer feedback does not warp the OS cursor position.
+        /// </summary>
+        public static volatile bool SkipExternalCursorWarp;
+
         private static readonly GlobalStatistic<ulong> statistic_total_events = GlobalStatistics.Get<ulong>(StatisticGroupFor<MouseHandler>(), "Total events");
 
         /// <summary>
@@ -142,7 +147,7 @@ namespace osu.Framework.Input.Handlers.Mouse
             if (!Enabled.Value)
                 return;
 
-            if (!isSelfFeedback && isActive.Value)
+            if (!isSelfFeedback && isActive.Value && !SkipExternalCursorWarp)
                 // if another handler has updated the cursor position, handle updating the OS cursor so we can seamlessly revert
                 // to mouse control at any point.
                 window.UpdateMousePosition(position);

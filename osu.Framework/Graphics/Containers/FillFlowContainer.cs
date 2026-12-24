@@ -2,9 +2,10 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
-using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using osu.Framework.Extensions.EnumExtensions;
 using osu.Framework.Utils;
 using osuTK;
@@ -43,6 +44,18 @@ namespace osu.Framework.Graphics.Containers
     /// </summary>
     public partial class FillFlowContainer<T> : FlowContainer<T>, IFillFlowContainer where T : Drawable
     {
+        private static readonly ConcurrentDictionary<Type, bool> custom_compute_layout_positions_cache = new ConcurrentDictionary<Type, bool>();
+
+        private readonly bool hasCustomComputeLayoutPositions;
+        private readonly List<int> rowIndices = new List<int>();
+        private readonly List<float> rowOffsetsToMiddle = new List<float>();
+
+        public FillFlowContainer()
+        {
+            hasCustomComputeLayoutPositions = custom_compute_layout_positions_cache.GetOrAdd(GetType(), static t =>
+                t.GetMethod(nameof(ComputeLayoutPositions), BindingFlags.Instance | BindingFlags.NonPublic)?.DeclaringType != typeof(FillFlowContainer<T>));
+        }
+
         private FillDirection direction = FillDirection.Full;
 
         /// <summary>
@@ -96,8 +109,29 @@ namespace osu.Framework.Graphics.Containers
             return result;
         }
 
+        internal override bool SupportsDirectLayout => !hasCustomComputeLayoutPositions;
+
+        internal override void ComputeLayoutPositionsDirect(List<Drawable> flowingChildren, List<Vector2> positions) =>
+            computeLayoutPositions(flowingChildren, positions);
+
         protected override IEnumerable<Vector2> ComputeLayoutPositions()
         {
+            var children = FlowingChildren.ToArray();
+            if (children.Length == 0)
+                return Array.Empty<Vector2>();
+
+            var positions = new List<Vector2>(children.Length);
+            computeLayoutPositions(children, positions);
+            return positions;
+        }
+
+        private void computeLayoutPositions(IReadOnlyList<Drawable> children, List<Vector2> positions)
+        {
+            positions.Clear();
+
+            if (children.Count == 0)
+                return;
+
             var max = MaximumSize;
 
             if (max == Vector2.Zero)
@@ -110,19 +144,15 @@ namespace osu.Framework.Graphics.Containers
                 max.Y = AutoSizeAxes.HasFlagFast(Axes.Y) ? float.MaxValue : s.Y;
             }
 
-            var children = FlowingChildren.ToArray();
-            if (children.Length == 0)
-                yield break;
+            if (positions.Capacity < children.Count)
+                positions.Capacity = children.Count;
 
-            // The positions for each child we will return later on.
-            var layoutPositions = ArrayPool<Vector2>.Shared.Rent(children.Length);
+            rowIndices.Clear();
+            if (rowIndices.Capacity < children.Count)
+                rowIndices.Capacity = children.Count;
 
-            // We need to keep track of row widths such that we can compute correct
-            // positions for horizontal centre anchor children.
-            // We also store for each child to which row it belongs.
-            int[] rowIndices = ArrayPool<int>.Shared.Rent(children.Length);
-
-            var rowOffsetsToMiddle = new List<float> { 0 };
+            rowOffsetsToMiddle.Clear();
+            rowOffsetsToMiddle.Add(0);
 
             // Variables keeping track of the current state while iterating over children
             // and computing initial flow positions.
@@ -133,10 +163,9 @@ namespace osu.Framework.Graphics.Containers
             // First pass, computing initial flow positions
             Vector2 size = Vector2.Zero;
 
-            // defer the return of the rented lists
             try
             {
-                for (int i = 0; i < children.Length; ++i)
+                for (int i = 0; i < children.Count; ++i)
                 {
                     Drawable c = children[i];
 
@@ -188,7 +217,7 @@ namespace osu.Framework.Graphics.Containers
                         current.X = 0;
                         current.Y += rowHeight;
 
-                        layoutPositions[i] = current;
+                        positions.Add(current);
 
                         rowOffsetsToMiddle.Add(0);
                         rowBeginOffset = spacingFactor(c).X * size.X;
@@ -197,17 +226,17 @@ namespace osu.Framework.Graphics.Containers
                     }
                     else
                     {
-                        layoutPositions[i] = current;
+                        positions.Add(current);
 
                         // Compute offset to the middle of the row, to be applied in case of centre anchor
                         // in a second pass.
                         rowOffsetsToMiddle[^1] = rowBeginOffset - rowWidth / 2;
                     }
 
-                    rowIndices[i] = rowOffsetsToMiddle.Count - 1;
+                    rowIndices.Add(rowOffsetsToMiddle.Count - 1);
                     Vector2 stride = Vector2.Zero;
 
-                    if (i < children.Length - 1)
+                    if (i < children.Count - 1)
                     {
                         // Compute stride. Note, that the stride depends on the origins of the drawables
                         // on both sides of the step to be taken.
@@ -226,13 +255,13 @@ namespace osu.Framework.Graphics.Containers
                     current.X += stride.X;
                 }
 
-                float height = layoutPositions[children.Length - 1].Y;
+                float height = positions[children.Count - 1].Y;
 
                 Vector2 ourRelativeAnchor = children[0].RelativeAnchorPosition;
 
                 // Second pass, adjusting the positions for anchors of children.
                 // Uses rowWidths and height for centre-anchors.
-                for (int i = 0; i < children.Length; i++)
+                for (int i = 0; i < children.Count; i++)
                 {
                     var c = children[i];
 
@@ -269,7 +298,7 @@ namespace osu.Framework.Graphics.Containers
                             break;
                     }
 
-                    var layoutPosition = layoutPositions[i];
+                    var layoutPosition = positions[i];
                     if (c.Anchor.HasFlagFast(Anchor.x1))
                         // Begin flow at centre of row
                         layoutPosition.X += rowOffsetsToMiddle[rowIndices[i]];
@@ -284,13 +313,13 @@ namespace osu.Framework.Graphics.Containers
                         // Flow bottom-to-top
                         layoutPosition.Y = -layoutPosition.Y;
 
-                    yield return layoutPosition;
+                    positions[i] = layoutPosition;
                 }
             }
             finally
             {
-                ArrayPool<Vector2>.Shared.Return(layoutPositions);
-                ArrayPool<int>.Shared.Return(rowIndices);
+                rowIndices.Clear();
+                rowOffsetsToMiddle.Clear();
             }
         }
     }

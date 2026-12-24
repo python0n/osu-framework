@@ -4,6 +4,7 @@
 #nullable disable
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -22,8 +23,28 @@ namespace osu.Framework.Graphics.Containers
     {
         internal event Action OnLayout;
 
+        private static readonly ConcurrentDictionary<Type, bool> custom_flowing_children_cache = new ConcurrentDictionary<Type, bool>();
+        private static readonly Comparison<Drawable> child_id_comparison = static (a, b) => a.ChildID.CompareTo(b.ChildID);
+
+        private readonly bool hasCustomFlowingChildren;
+
+        private List<Drawable> baseFlowingChildren;
+        private List<Drawable> layoutFlowingChildren;
+        private List<Vector2> layoutPositionsBuffer;
+
+        private Comparison<Drawable> flowingChildComparison;
+        private bool hasCustomLayoutPositions;
+        private bool inPerformLayout;
+        private bool baseFlowingChildrenUsed;
+
         protected FlowContainer()
         {
+            hasCustomFlowingChildren = custom_flowing_children_cache.GetOrAdd(GetType(), static t =>
+            {
+                var getter = t.GetProperty(nameof(FlowingChildren))?.GetMethod;
+                return getter != null && getter.DeclaringType != getter.GetBaseDefinition().DeclaringType;
+            });
+
             AddLayout(layout);
             AddLayout(childLayout);
         }
@@ -98,6 +119,7 @@ namespace osu.Framework.Graphics.Containers
         protected internal override void ClearInternal(bool disposeChildren = true)
         {
             layoutChildren.Clear();
+            hasCustomLayoutPositions = false;
             // we have to ensure that the layout gets invalidated since Adding or Removing a child will affect the layout. The base class will not invalidate
             // if we are set to AutoSizeAxes.None, but even in that situation, the layout can and often does change when children are added/removed.
             InvalidateLayout();
@@ -116,6 +138,10 @@ namespace osu.Framework.Graphics.Containers
                 throw new InvalidOperationException($"Cannot change layout position of drawable which is not contained within this {nameof(FlowContainer<>)}.");
 
             layoutChildren[drawable] = newPosition;
+
+            if (newPosition != 0f)
+                hasCustomLayoutPositions = true;
+
             InvalidateLayout();
         }
 
@@ -154,19 +180,157 @@ namespace osu.Framework.Graphics.Containers
             return changed;
         }
 
+        private Comparison<Drawable> getFlowingChildComparison() => flowingChildComparison ??= (a, b) =>
+        {
+            int cmp = layoutChildren[a].CompareTo(layoutChildren[b]);
+            return cmp != 0 ? cmp : a.ChildID.CompareTo(b.ChildID);
+        };
+
+        private void populateBaseFlowingChildren(List<Drawable> target)
+        {
+            target.Clear();
+
+            var alive = AliveInternalChildren;
+            int count = alive.Count;
+            if (count == 0)
+                return;
+
+            bool needsSort = hasCustomLayoutPositions;
+            ulong lastChildId = 0;
+
+            for (int i = 0; i < count; i++)
+            {
+                Drawable d = alive[i];
+                if (!d.IsPresent)
+                    continue;
+
+                if (!needsSort && d.ChildID < lastChildId)
+                    needsSort = true;
+
+                lastChildId = d.ChildID;
+                target.Add(d);
+            }
+
+            if (needsSort && target.Count > 1)
+                target.Sort(hasCustomLayoutPositions ? getFlowingChildComparison() : child_id_comparison);
+        }
+
         /// <summary>
         /// Gets the children that appear in the flow of this <see cref="FlowContainer{T}"/> in the order in which they are processed within the flowing layout.
         /// </summary>
-        public virtual IEnumerable<Drawable> FlowingChildren => AliveInternalChildren.Where(d => d.IsPresent).OrderBy(d => layoutChildren[d]).ThenBy(d => d.ChildID);
+        public virtual IEnumerable<Drawable> FlowingChildren
+        {
+            get
+            {
+                if (inPerformLayout && !baseFlowingChildrenUsed)
+                {
+                    baseFlowingChildrenUsed = true;
+                    baseFlowingChildren ??= new List<Drawable>();
+                    populateBaseFlowingChildren(baseFlowingChildren);
+                    return baseFlowingChildren;
+                }
+
+                var result = new List<Drawable>(AliveInternalChildren.Count);
+                populateBaseFlowingChildren(result);
+                return result;
+            }
+        }
 
         protected abstract IEnumerable<Vector2> ComputeLayoutPositions();
+
+        internal virtual bool SupportsDirectLayout => false;
+
+        internal virtual void ComputeLayoutPositionsDirect(List<Drawable> flowingChildren, List<Vector2> positions) =>
+            throw new NotSupportedException();
+
+        private void applyLayoutPosition(Drawable drawable, Vector2 pos)
+        {
+            Debug.Assert(drawable != null);
+
+            if (drawable.RelativePositionAxes != Axes.None)
+                throw new InvalidOperationException($"A flow container cannot contain a child with relative positioning (it is {drawable.RelativePositionAxes}).");
+
+            FlowTransform existingTransform = null;
+            var transforms = drawable.GetTransformsForTargetMember(FlowTransform.TARGET_MEMBER);
+
+            if (transforms != null)
+            {
+                for (int i = 0; i < transforms.Count; i++)
+                {
+                    if (transforms[i] is FlowTransform flowTransform)
+                    {
+                        existingTransform = flowTransform;
+                        break;
+                    }
+                }
+            }
+
+            Vector2 currentTargetPos = existingTransform?.EndValue ?? drawable.Position;
+
+            if (Precision.AlmostEquals(currentTargetPos, pos)) return;
+
+            if (LayoutDuration > 0)
+                drawable.TransformTo(drawable.PopulateTransform(new FlowTransform { Rewindable = false }, pos, LayoutDuration, LayoutEasing));
+            else
+            {
+                if (existingTransform != null) drawable.ClearTransforms(false, FlowTransform.TARGET_MEMBER);
+                drawable.Position = pos;
+            }
+        }
 
         private void performLayout()
         {
             OnLayout?.Invoke();
 
-            if (!Children.Any())
+            if (Children.Count == 0)
                 return;
+
+            if (SupportsDirectLayout)
+            {
+                var flowingChildren = layoutFlowingChildren ??= new List<Drawable>();
+                var positions = layoutPositionsBuffer ??= new List<Vector2>();
+
+                try
+                {
+                    if (!hasCustomFlowingChildren)
+                        populateBaseFlowingChildren(flowingChildren);
+                    else
+                    {
+                        flowingChildren.Clear();
+                        baseFlowingChildrenUsed = false;
+                        inPerformLayout = true;
+
+                        try
+                        {
+                            foreach (var d in FlowingChildren)
+                                flowingChildren.Add(d);
+                        }
+                        finally
+                        {
+                            inPerformLayout = false;
+                            baseFlowingChildren?.Clear();
+                        }
+                    }
+
+                    ComputeLayoutPositionsDirect(flowingChildren, positions);
+
+                    if (positions.Count != flowingChildren.Count)
+                    {
+                        throw new InvalidOperationException(
+                            $"{GetType().FullName}.{nameof(ComputeLayoutPositions)} returned a total of {positions.Count} positions for {flowingChildren.Count} children. {nameof(ComputeLayoutPositions)} must return 1 position per child.");
+                    }
+
+                    for (int i = 0; i < flowingChildren.Count; i++)
+                        applyLayoutPosition(flowingChildren[i], positions[i]);
+                }
+                finally
+                {
+                    flowingChildren.Clear();
+                    positions.Clear();
+                }
+
+                return;
+            }
 
             int processedCount = 0;
 
@@ -188,28 +352,8 @@ namespace osu.Framework.Graphics.Containers
                     if (!nextPos)
                         return;
 
-                    var drawable = drawableEnumerator.Current;
-                    var pos = positionEnumerator.Current;
-
                     processedCount++;
-
-                    Debug.Assert(drawable != null);
-
-                    if (drawable.RelativePositionAxes != Axes.None)
-                        throw new InvalidOperationException($"A flow container cannot contain a child with relative positioning (it is {drawable.RelativePositionAxes}).");
-
-                    var existingTransform = drawable.TransformsForTargetMember(FlowTransform.TARGET_MEMBER).FirstOrDefault(x => x is FlowTransform) as FlowTransform;
-                    Vector2 currentTargetPos = existingTransform?.EndValue ?? drawable.Position;
-
-                    if (Precision.AlmostEquals(currentTargetPos, pos)) continue;
-
-                    if (LayoutDuration > 0)
-                        drawable.TransformTo(drawable.PopulateTransform(new FlowTransform { Rewindable = false }, pos, LayoutDuration, LayoutEasing));
-                    else
-                    {
-                        if (existingTransform != null) drawable.ClearTransforms(false, FlowTransform.TARGET_MEMBER);
-                        drawable.Position = pos;
-                    }
+                    applyLayoutPosition(drawableEnumerator.Current, positionEnumerator.Current);
                 }
             }
         }

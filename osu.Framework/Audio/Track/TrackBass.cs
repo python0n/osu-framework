@@ -95,6 +95,12 @@ namespace osu.Framework.Audio.Track
 
             EnqueueAction(() =>
             {
+                if (!AcceptingActions)
+                {
+                    data.Dispose();
+                    return;
+                }
+
                 Preview = quick;
 
                 activeStream = prepareStream(data, quick);
@@ -311,7 +317,13 @@ namespace osu.Framework.Audio.Track
             double conservativeLength = Length == 0 ? double.MaxValue : lastSeekablePosition;
             double conservativeClamped = Math.Clamp(seek, 0, conservativeLength);
 
-            await EnqueueAction(() => seekInternal(seek)).ConfigureAwait(false);
+            await EnqueueAction(() =>
+            {
+                if (!AcceptingActions)
+                    return;
+
+                seekInternal(seek);
+            }).ConfigureAwait(false);
 
             return conservativeClamped == seek;
         }

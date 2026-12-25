@@ -23,7 +23,12 @@ namespace osu.Framework.Audio
         /// </summary>
         protected ConcurrentQueue<Task> PendingActions = new ConcurrentQueue<Task>();
 
-        private bool acceptingActions = true;
+        private volatile bool acceptingActions = true;
+
+        /// <summary>
+        /// Whether this component has not yet been queued for disposal.
+        /// </summary>
+        protected bool AcceptingActions => acceptingActions;
 
         /// <summary>
         /// Whether an audio thread specific action can be performed inline.

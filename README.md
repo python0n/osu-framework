@@ -4,6 +4,12 @@
 
 # osu!framework
 
+> This is the version [TSG Lazer](https://github.com/python0n/osu) is built with, in the branch `tsg`: osu!framework
+> 2026.1222.0 with less work for every frame. Most of the changes are patches from
+> [lazer-but-fast](https://github.com/shavitush/lazer-but-fast) by shavitush ([licence](LICENCE-lazer-but-fast)),
+> two last ones are ours. Everything else is the work of ppy and the contributors, and lives in
+> [ppy/osu-framework](https://github.com/ppy/osu-framework).
+
 [![Build status](https://github.com/ppy/osu-framework/actions/workflows/ci.yml/badge.svg?branch=master&event=push)](https://github.com/ppy/osu-framework/actions/workflows/ci.yml)
 [![GitHub release](https://img.shields.io/github/release/ppy/osu-framework.svg)](https://github.com/ppy/osu-framework/releases/latest)
 [![CodeFactor](https://www.codefactor.io/repository/github/ppy/osu-framework/badge)](https://www.codefactor.io/repository/github/ppy/osu-framework)

@@ -275,7 +275,9 @@ namespace osu.Framework.Graphics.Rendering
 
             Clear(new ClearInfo(Color4.Black));
 
-            freeUnusedVertexBuffers();
+            // looks at every buffer in use, there is no hurry with that.
+            if (FrameIndex % 256 == 0)
+                freeUnusedVertexBuffers();
             vboInUse.Value = vertexBuffersInUse.Count;
 
             statTextureUploadsQueued.Value = textureUploadQueue.Count;

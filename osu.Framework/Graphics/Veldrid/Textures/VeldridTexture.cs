@@ -26,6 +26,12 @@ namespace osu.Framework.Graphics.Veldrid.Textures
     {
         private readonly Queue<ITextureUpload> uploadQueue = new Queue<ITextureUpload>();
 
+        /// <summary>
+        /// The count of <see cref="uploadQueue"/>, readable without a lock. A texture is asked for uploads every time anything is drawn with it,
+        /// and almost never has any.
+        /// </summary>
+        private volatile int queuedUploads;
+
         IRenderer INativeTexture.Renderer => Renderer;
         TextureFilteringMode INativeTexture.FilteringMode => filteringMode;
         TexturePixelFormat INativeTexture.PixelFormat => pixelFormat;
@@ -203,6 +209,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
 
                 bool requireUpload = uploadQueue.Count == 0;
                 uploadQueue.Enqueue(upload);
+                queuedUploads = uploadQueue.Count;
 
                 if (requireUpload && !BypassTextureUploadQueueing)
                     Renderer.EnqueueTextureUpload(this);
@@ -212,6 +219,9 @@ namespace osu.Framework.Graphics.Veldrid.Textures
         public bool Upload()
         {
             if (!Available)
+                return false;
+
+            if (queuedUploads == 0)
                 return false;
 
             // We should never run raw Veldrid calls on another thread than the draw thread due to race conditions.
@@ -410,6 +420,7 @@ namespace osu.Framework.Graphics.Veldrid.Textures
                 }
 
                 upload = uploadQueue.Dequeue();
+                queuedUploads = uploadQueue.Count;
                 return true;
             }
         }

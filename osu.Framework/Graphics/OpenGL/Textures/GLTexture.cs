@@ -28,6 +28,12 @@ namespace osu.Framework.Graphics.OpenGL.Textures
         private readonly TexturePixelFormat pixelFormat;
         private readonly Queue<ITextureUpload> uploadQueue = new Queue<ITextureUpload>();
 
+        /// <summary>
+        /// The count of <see cref="uploadQueue"/>, readable without a lock. A texture is asked for uploads every time anything is drawn with it,
+        /// and almost never has any.
+        /// </summary>
+        private volatile int queuedUploads;
+
         IRenderer INativeTexture.Renderer => Renderer;
 
         public string Identifier
@@ -253,6 +259,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
 
                 bool requireUpload = uploadQueue.Count == 0;
                 uploadQueue.Enqueue(upload);
+                queuedUploads = uploadQueue.Count;
 
                 if (requireUpload && !BypassTextureUploadQueueing)
                     Renderer.EnqueueTextureUpload(this);
@@ -262,6 +269,9 @@ namespace osu.Framework.Graphics.OpenGL.Textures
         public unsafe bool Upload()
         {
             if (!Available)
+                return false;
+
+            if (queuedUploads == 0)
                 return false;
 
             uploadedRegions.Clear();
@@ -451,6 +461,7 @@ namespace osu.Framework.Graphics.OpenGL.Textures
                 }
 
                 upload = uploadQueue.Dequeue();
+                queuedUploads = uploadQueue.Count;
                 return true;
             }
         }

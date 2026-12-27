@@ -40,6 +40,12 @@ namespace osu.Framework.Graphics.Rendering
         /// </summary>
         internal const int RESOURCE_FREE_NO_USAGE_LENGTH = 300;
 
+        /// <summary>
+        /// The same for vertex buffers. How many of them a frame needs changes all the time, and creating them again costs much more than keeping
+        /// them: with a high frame rate, 300 frames are only a fraction of a second.
+        /// </summary>
+        private const int vertex_buffer_free_no_usage_length = 20000;
+
         protected internal abstract bool VerticalSync { get; set; }
         protected internal abstract bool AllowTearing { get; set; }
 
@@ -780,7 +786,7 @@ namespace osu.Framework.Graphics.Rendering
         {
             foreach (var buf in vertexBuffersInUse)
             {
-                if (buf.InUse && FrameIndex - buf.LastUseFrameIndex > RESOURCE_FREE_NO_USAGE_LENGTH)
+                if (buf.InUse && FrameIndex - buf.LastUseFrameIndex > vertex_buffer_free_no_usage_length)
                 {
                     // Calling Free will mark InUse as false internally, which allows the cleanup below to work.
                     buf.Free();
